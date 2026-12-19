@@ -45,3 +45,25 @@ func TestNoMutateCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestReportCommandsRegisteredAndShowQuery(t *testing.T) {
+	for _, name := range []string{"campaigns", "disapproved", "conversions", "changes", "audiences"} {
+		found := false
+		for _, c := range rootCmd.Commands() {
+			found = found || c.Name() == name
+		}
+		if !found {
+			t.Errorf("command %q missing", name)
+		}
+	}
+	var buf strings.Builder
+	rootCmd.SetOut(&buf)
+	rootCmd.SetArgs([]string{"audiences", "--show-query"})
+	defer func() { rootCmd.SetOut(nil); rootCmd.SetArgs(nil); flagShowQuery = false }()
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(buf.String(), "SELECT user_list.id") {
+		t.Errorf("show-query output: %q", buf.String())
+	}
+}

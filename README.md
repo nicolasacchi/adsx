@@ -51,6 +51,67 @@ them: 64-bit integers are strings and money stays in micros. Under
 `CLAUDECODE=1` row lists are capped at 100 (a `truncated` marker says so); pass
 `--limit N`, or `--limit 0` for all rows.
 
+## Named reports
+
+Each report takes `--customer`, `--limit` and `--jq` like every command, and
+`--show-query` prints the GAQL it runs without calling the API. `--from`/`--to`
+(YYYY-MM-DD) default to the last 7 full days. Money stays in micros.
+
+### campaigns
+
+```
+adsx campaigns --from 2026-12-01 --to 2026-12-07
+adsx campaigns --totals --limit 0
+```
+
+One row per campaign per day: impressions, clicks, costMicros, conversions,
+conversionsValue, channel type, status. `--totals` aggregates over the window.
+Days with no impressions have no daily row.
+
+### disapproved ads / disapproved products
+
+```
+adsx disapproved ads
+adsx disapproved products
+```
+
+Ads: `ad_group_ad.policy_summary.approval_status != APPROVED`, with the policy
+topic entries. Products: the `shopping_product` resource (status and issues).
+`issues` is not filterable in GAQL, so the default keeps `status != ELIGIBLE`;
+`--include-eligible` reads every product and also keeps eligible ones that carry
+issues.
+
+### conversions
+
+```
+adsx conversions
+adsx conversions report --from 2026-12-01 --to 2026-12-07
+```
+
+Conversion actions (name, category, type, status, primary for goal, counting
+type, attribution model), and conversions and value per action name over the
+window (`report`).
+
+### changes
+
+```
+adsx changes --from 2026-12-10 --limit 500
+```
+
+Change history from `change_event`, newest first. Limits enforced by the API and
+checked up front: the start date may be at most 29 days back, and the query
+needs a LIMIT of at most 10000 (`--limit`, default and maximum 10000).
+
+### audiences
+
+```
+adsx audiences --jq 'rows.#(customerMatch==true)#'
+```
+
+User lists with type, status, sizeForSearch/sizeForDisplay, membership life span
+(days) and `matchRatePercentage` (returned by the API for Customer Match lists
+only). `customerMatch` is true for CRM-based lists.
+
 ## API version
 
 The default is `v26` (released 2026-10-14, sunset November 2027; checked
