@@ -48,9 +48,10 @@ type credsFile struct {
 	ClientCustomerID scalar `yaml:"client_customer_id"`
 }
 
-// RequiredKeys are the YAML keys the OAuth2 refresh-token grant and the API
-// headers need.
-var RequiredKeys = []string{"developer_token", "client_id", "client_secret", "refresh_token"}
+// RequiredKeys are the YAML keys the OAuth2 refresh-token grant needs.
+// developer_token is optional: Google sunset developer tokens on 2026-09-09
+// and the API ignores the header, so it is sent only when the file has one.
+var RequiredKeys = []string{"client_id", "client_secret", "refresh_token"}
 
 // ParseCredentials decodes YAML bytes.
 func ParseCredentials(b []byte) (Credentials, error) {
@@ -73,8 +74,7 @@ func ParseCredentials(b []byte) (Credentials, error) {
 func (c Credentials) Missing() []string {
 	var m []string
 	vals := map[string]string{
-		"developer_token": c.DeveloperToken, "client_id": c.ClientID,
-		"client_secret": c.ClientSecret, "refresh_token": c.RefreshToken,
+		"client_id": c.ClientID, "client_secret": c.ClientSecret, "refresh_token": c.RefreshToken,
 	}
 	for _, k := range RequiredKeys {
 		if vals[k] == "" {

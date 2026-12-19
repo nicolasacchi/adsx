@@ -84,6 +84,24 @@ func TestTokenGrantAndHeaders(t *testing.T) {
 	}
 }
 
+func TestNoDeveloperTokenHeaderWhenAbsent(t *testing.T) {
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"resourceNames":["customers/111"]}`)
+	})
+	creds := testCreds()
+	creds.DeveloperToken = ""
+	if _, err := f.client(creds).ListAccessibleCustomers(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h := f.lastHdr.Load().(http.Header)
+	if _, ok := h["Developer-Token"]; ok {
+		t.Errorf("developer-token header sent although the credentials have none: %v", h["Developer-Token"])
+	}
+	if h.Get("Authorization") != "Bearer at-1" {
+		t.Errorf("authorization header wrong")
+	}
+}
+
 func TestTokenGrantFailureIsAuth(t *testing.T) {
 	f := newFake(t, func(w http.ResponseWriter, r *http.Request) { t.Error("API must not be called") })
 	c := testCreds()
@@ -360,6 +378,11 @@ func TestParseCredentials(t *testing.T) {
 	if m := strings.Join(c.Missing(), ","); m != "client_id,client_secret,refresh_token" {
 		t.Errorf("missing=%s", m)
 	}
+	// developer_token is optional: the three OAuth keys are enough.
+	c, _ = ParseCredentials([]byte("client_id: i\nclient_secret: s\nrefresh_token: r\n"))
+	if m := c.Missing(); len(m) != 0 {
+		t.Errorf("a file without developer_token must be complete, missing=%v", m)
+	}
 	if _, err := ParseCredentials([]byte("developer_token: [unclosed")); err == nil {
 		t.Error("malformed YAML must fail")
 	}
@@ -393,11 +416,18 @@ func TestTokenRequestDoesNotFollowRedirect(t *testing.T) {
 		fmt.Fprint(w, `{"access_token":"stolen","expires_in":3600}`)
 	}))
 	defer other.Close()
-	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+	statuses := []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect}
+	for i, status := range statuses {
 		idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, other.URL+"/token", status)
 		}))
-		ts := NewTokenSource(testCreds(), idp.URL+"/token", nil)
+		// A caller-supplied client must get the same policy as the default one.
+		var hc *http.Client
+		if i%2 == 1 {
+			hc = &http.Client{}
+		}
+		ts := NewTokenSource(testCreds(), idp.URL+"/token", hc)
 		tok, err := ts.Token(context.Background())
 		idp.Close()
 		if err == nil || tok != "" {
@@ -405,6 +435,13 @@ func TestTokenRequestDoesNotFollowRedirect(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "redirect") {
 			t.Errorf("status %d: unclear error: %v", status, err)
+		}
+		var ae *cierrors.APIError
+		if !errors.As(err, &ae) || ae.ExitCode() != 2 {
+			t.Errorf("status %d: want the auth exit code 2, got %v", status, err)
+		}
+		if hc != nil && hc.CheckRedirect != nil {
+			t.Errorf("status %d: the caller's client was modified", status)
 		}
 		for _, s := range []string{secretRefresh, secretClient} {
 			if strings.Contains(err.Error(), s) {

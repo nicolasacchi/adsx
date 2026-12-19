@@ -21,17 +21,24 @@ cd adsx
 make install     # always through make: plain `go install` stamps version "dev"
 ```
 
+The binary is installed in `$(go env GOPATH)/bin` (or `$GOBIN`): make sure that
+directory is on your `PATH`.
+
 Prebuilt Linux and macOS binaries (amd64, arm64) are attached to each release on
 the [Releases page](https://github.com/nicolasacchi/adsx/releases).
 
 ## Credentials
 
-adsx reads the standard Google Ads client-library YAML file (keys
-`developer_token`, `client_id`, `client_secret`, `refresh_token`,
-`login_customer_id`, `client_customer_id`). To fill it you need a Google Ads API
-[developer token](https://developers.google.com/google-ads/api/docs/api-policy/developer-token),
-an OAuth2 client id and client secret, and a refresh token obtained for that
-client (see [OAuth 2.0 for the Google Ads API](https://developers.google.com/google-ads/api/docs/oauth/overview)).
+adsx reads the standard Google Ads client-library YAML file. Required keys:
+`client_id`, `client_secret`, `refresh_token`; optional: `developer_token`,
+`login_customer_id`, `client_customer_id`. You need an OAuth2 client id and
+client secret from a Google Cloud project where the Google Ads API is enabled,
+and a refresh token obtained for that client (see
+[OAuth 2.0 for the Google Ads API](https://developers.google.com/google-ads/api/docs/oauth/overview)).
+API access is granted to that Cloud project: Google sunset
+[developer tokens](https://developers.google.com/google-ads/api/docs/api-policy/developer-token)
+on 2026-09-09 and the API ignores the header, so adsx sends `developer_token`
+only when the file has one.
 The file is located by, in order:
 
 1. `--credentials <path>`

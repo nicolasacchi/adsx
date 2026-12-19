@@ -107,7 +107,9 @@ func (a authorizer) Apply(ctx context.Context, req *http.Request, _ int) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("developer-token", a.c.creds.DeveloperToken)
+	if a.c.creds.DeveloperToken != "" {
+		req.Header.Set("developer-token", a.c.creds.DeveloperToken)
+	}
 	if a.c.creds.LoginCustomerID != "" {
 		req.Header.Set("login-customer-id", a.c.creds.LoginCustomerID)
 	}

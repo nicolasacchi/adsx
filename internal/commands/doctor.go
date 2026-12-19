@@ -54,7 +54,10 @@ when any check fails.`,
 			add("credentials_file", false, "from "+source+": "+err.Error())
 			return finish()
 		}
-		keys := "developer_token, client_id, client_secret, refresh_token"
+		keys := "client_id, client_secret, refresh_token"
+		if creds.DeveloperToken != "" {
+			keys = "developer_token, " + keys
+		}
 		if creds.LoginCustomerID != "" {
 			keys += ", login_customer_id"
 		}

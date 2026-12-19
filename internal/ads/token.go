@@ -37,11 +37,16 @@ func NewTokenSource(c Credentials, tokenURL string, hc *http.Client) *TokenSourc
 	if tokenURL == "" {
 		tokenURL = DefaultTokenURL
 	}
+	// Never follow a redirect: it would replay the form body (client secret
+	// and refresh token) to another host. A caller's client is copied, so
+	// the policy holds for it too and the caller's value is left alone.
 	if hc == nil {
-		// Never follow a redirect: it would replay the form body (client secret
-		// and refresh token) to another host.
-		hc = &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect}
+		hc = &http.Client{Timeout: 30 * time.Second}
+	} else {
+		c := *hc
+		hc = &c
 	}
+	hc.CheckRedirect = noRedirect
 	return &TokenSource{creds: c, url: tokenURL, http: hc, now: time.Now}
 }
 
@@ -70,7 +75,9 @@ func (t *TokenSource) Token(ctx context.Context) (string, error) {
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return "", &cierrors.APIError{Status: resp.StatusCode, Kind: "auth_failed",
+		// Status 401 so the exit code is the auth one (2), like every other
+		// token failure; the real code is in the detail.
+		return "", &cierrors.APIError{Status: http.StatusUnauthorized, Kind: "auth_failed",
 			Detail: fmt.Sprintf("token endpoint answered with a redirect (HTTP %d); refusing to follow it", resp.StatusCode),
 			Hint:   "check the token URL; adsx never sends credentials to a redirect target"}
 	}
