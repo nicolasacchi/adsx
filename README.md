@@ -1,0 +1,72 @@
+# adsx
+
+Read-only Google Ads CLI. GAQL queries, field metadata and the account
+hierarchy over the Google Ads REST API, as JSON, built on the shared
+[clicore](https://github.com/nicolasacchi/clicore) conventions.
+
+adsx is read-only by construction: the client has a read allow-list
+(`customers:listAccessibleCustomers`, `googleAds:search`, `googleAds:searchStream`,
+`googleAdsFields:search`) and refuses every other path with exit 6, before
+anything is sent. There is no mutate call in the code.
+
+## Install
+
+```sh
+make install     # always through make: plain `go install` stamps version "dev"
+```
+
+## Credentials
+
+adsx reads the standard Google Ads client-library YAML file (keys
+`developer_token`, `client_id`, `client_secret`, `refresh_token`,
+`login_customer_id`, `client_customer_id`). The file is located by, in order:
+
+1. `--credentials <path>`
+2. `GOOGLE_ADS_CONFIGURATION_FILE_PATH`
+3. `credentials_file` in `~/.config/adsx/config.toml`
+4. `~/google-ads.yaml`
+
+Secrets are never copied, stored or printed (`--verbose` redacts them).
+
+## Usage
+
+```sh
+adsx doctor                                   # credentials, token grant, API version, customer
+adsx query "SELECT campaign.name, metrics.clicks FROM campaign WHERE segments.date DURING LAST_7_DAYS"
+adsx query "SELECT campaign.name FROM campaign" --jq 'rows.#.campaign\.name'
+adsx query "..." --paged                      # googleAds:search with paging
+adsx fields campaign --selectable             # field metadata to help write GAQL
+adsx customers list                           # accessible customers
+adsx customers list --tree --manager 1234567890   # + customer_client hierarchy
+adsx config show
+adsx config set customer_id 123-456-7890      # also: credentials_file, api_version
+```
+
+Customer: `--customer`, then `ADSX_CUSTOMER_ID`, then `customer_id` in the config,
+then `client_customer_id` in the credentials file.
+
+Output: `{"rows":[...],"count":N}`; nested objects are flattened to dotted keys
+(`campaign.name`, `metrics.costMicros`). Values are exactly as the API returns
+them: 64-bit integers are strings and money stays in micros. Under
+`CLAUDECODE=1` row lists are capped at 100 (a `truncated` marker says so); pass
+`--limit N`, or `--limit 0` for all rows.
+
+## API version
+
+The default is `v26` (released 2026-10-14, sunset November 2027; checked
+2026-12-19 against the
+[sunset dates](https://developers.google.com/google-ads/api/docs/sunset-dates)).
+Change it with `--api-version`, `ADSX_API_VERSION` or `adsx config set api_version`.
+`adsx doctor` reports whether the server accepts the version and its sunset month.
+
+## Exit codes
+
+0 ok, 1 generic/network, 2 auth (401/403), 3 validation (bad GAQL, bad
+arguments), 4 not found, 5 rate limited, 6 refused by the read-only guard.
+Errors are a JSON envelope on stderr.
+
+## Development
+
+```sh
+make build | test | lint | tidy | clean
+```
