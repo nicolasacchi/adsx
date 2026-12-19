@@ -9,17 +9,30 @@ adsx is read-only by construction: the client has a read allow-list
 `googleAdsFields:search`) and refuses every other path with exit 6, before
 anything is sent. There is no mutate call in the code.
 
+adsx is an unofficial tool, not affiliated with, endorsed by or supported by Google.
+
 ## Install
 
+Requires Go 1.27 or newer (see `go.mod`).
+
 ```sh
+git clone https://github.com/nicolasacchi/adsx
+cd adsx
 make install     # always through make: plain `go install` stamps version "dev"
 ```
+
+Prebuilt Linux and macOS binaries (amd64, arm64) are attached to each release on
+the [Releases page](https://github.com/nicolasacchi/adsx/releases).
 
 ## Credentials
 
 adsx reads the standard Google Ads client-library YAML file (keys
 `developer_token`, `client_id`, `client_secret`, `refresh_token`,
-`login_customer_id`, `client_customer_id`). The file is located by, in order:
+`login_customer_id`, `client_customer_id`). To fill it you need a Google Ads API
+[developer token](https://developers.google.com/google-ads/api/docs/api-policy/developer-token),
+an OAuth2 client id and client secret, and a refresh token obtained for that
+client (see [OAuth 2.0 for the Google Ads API](https://developers.google.com/google-ads/api/docs/oauth/overview)).
+The file is located by, in order:
 
 1. `--credentials <path>`
 2. `GOOGLE_ADS_CONFIGURATION_FILE_PATH`
@@ -157,3 +170,7 @@ Errors are a JSON envelope on stderr.
 ```sh
 make build | test | lint | tidy | clean
 ```
+
+## License
+
+MIT, see the [LICENSE](LICENSE) file.
