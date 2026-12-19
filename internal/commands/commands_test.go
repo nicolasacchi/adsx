@@ -59,6 +59,7 @@ func TestNoMutateCommand(t *testing.T) {
 }
 
 func TestReportCommandsRegisteredAndShowQuery(t *testing.T) {
+	t.Setenv("ADSX_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
 	for _, name := range []string{"campaigns", "disapproved", "conversions", "changes", "audiences"} {
 		found := false
 		for _, c := range rootCmd.Commands() {
