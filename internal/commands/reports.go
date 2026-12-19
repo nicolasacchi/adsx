@@ -13,6 +13,8 @@ var (
 	flagFrom, flagTo    string
 	flagShowQuery       bool
 	flagTotals          bool
+	flagActive          bool
+	flagAdStatus        string
 	flagIncludeEligible bool
 )
 
@@ -22,6 +24,12 @@ var now = func() time.Time { return time.Now().UTC() }
 // runReport prints the query with --show-query, otherwise runs it through
 // searchStream and applies post to the rows.
 func runReport(cmd *cobra.Command, gaql string, post func([]map[string]any) []map[string]any) error {
+	return runReportLimited(cmd, gaql, post, 0)
+}
+
+// runReportLimited is runReport for queries with a server-side GAQL LIMIT: a
+// result of exactly serverLimit rows (> 0) is flagged as possibly truncated.
+func runReportLimited(cmd *cobra.Command, gaql string, post func([]map[string]any) []map[string]any, serverLimit int) error {
 	if flagShowQuery {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), gaql)
 		return err
@@ -34,7 +42,11 @@ func runReport(cmd *cobra.Command, gaql string, post func([]map[string]any) []ma
 	if err != nil {
 		return err
 	}
-	rows, err := cl.SearchStream(cmd.Context(), cust, gaql)
+	keep := 0
+	if post == nil {
+		keep = output.KeepLimit(flagLimit)
+	}
+	rows, total, err := cl.SearchStreamN(cmd.Context(), cust, gaql, keep)
 	if err != nil {
 		return err
 	}
@@ -42,12 +54,18 @@ func runReport(cmd *cobra.Command, gaql string, post func([]map[string]any) []ma
 	if post != nil {
 		rows = post(rows)
 	}
+	if serverLimit > 0 && total >= serverLimit {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: the API returned its maximum of %d rows; the list may be partial, narrow --from/--to\n", serverLimit)
+	}
+	if post == nil {
+		return emitStreamRows(cmd, rows, total)
+	}
 	return emitRows(cmd, rows)
 }
 
 func addWindowFlags(c *cobra.Command) {
-	c.Flags().StringVar(&flagFrom, "from", "", "first day, YYYY-MM-DD (default: 7 days ago)")
-	c.Flags().StringVar(&flagTo, "to", "", "last day, YYYY-MM-DD (default: yesterday)")
+	c.Flags().StringVar(&flagFrom, "from", "", "first day, YYYY-MM-DD (default: 7 days ago; changes: 6 days ago)")
+	c.Flags().StringVar(&flagTo, "to", "", "last day, YYYY-MM-DD (default: yesterday; changes: today)")
 }
 
 func addShowQuery(c *cobra.Command) {
@@ -68,7 +86,7 @@ and status. --totals returns one row per campaign over the window instead.`,
 		if err != nil {
 			return err
 		}
-		return runReport(cmd, reports.CampaignsQuery(w, flagTotals), nil)
+		return runReport(cmd, reports.CampaignsQuery(w, flagTotals, flagActive), nil)
 	},
 }
 
@@ -82,9 +100,13 @@ var disapprovedAdsCmd = &cobra.Command{
 	Short: "Ads whose policy summary is not APPROVED, with the policy topics",
 	Args:  cobra.NoArgs,
 	Example: `  adsx disapproved ads
-  adsx disapproved ads --jq 'rows.#.adGroupAd.policySummary.approvalStatus'`,
+  adsx disapproved ads --jq 'rows.#.adGroupAd\.policySummary\.approvalStatus'`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return runReport(cmd, reports.DisapprovedAdsQuery(), nil)
+		q, err := reports.DisapprovedAdsQuery(flagAdStatus)
+		if err != nil {
+			return err
+		}
+		return runReport(cmd, q, nil)
 	},
 }
 
@@ -136,7 +158,8 @@ var changesCmd = &cobra.Command{
 	Long: `Reads change_event. The API only keeps the last 30 days (--from may be at most
 29 days back) and requires a LIMIT of at most 10000: --limit sets it (default
 and maximum 10000; --limit 0 means 10000). --from/--to default to the last 7
-days including today.`,
+days including today. The API can take a minute or more on this resource even
+for a small --limit, and a result of exactly 10000 rows is flagged as truncated.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		lim := flagLimit
@@ -147,7 +170,11 @@ days including today.`,
 		if err != nil {
 			return err
 		}
-		return runReport(cmd, reports.ChangesQuery(w, lim), nil)
+		srv := 0
+		if lim == reports.ChangeMaxLimit {
+			srv = lim
+		}
+		return runReportLimited(cmd, reports.ChangesQuery(w, lim), nil, srv)
 	},
 }
 
@@ -166,6 +193,8 @@ is true for CRM-based lists.`,
 func init() {
 	addWindowFlags(campaignsCmd)
 	campaignsCmd.Flags().BoolVar(&flagTotals, "totals", false, "one row per campaign over the window instead of daily rows")
+	campaignsCmd.Flags().BoolVar(&flagActive, "active", false, "leave out REMOVED campaigns")
+	disapprovedAdsCmd.Flags().StringVar(&flagAdStatus, "status", "all", "approval status to keep: all, DISAPPROVED, APPROVED_LIMITED, AREA_OF_INTEREST_ONLY, UNKNOWN")
 	disapprovedProductsCmd.Flags().BoolVar(&flagIncludeEligible, "include-eligible", false, "also keep eligible products that carry issues (reads every product)")
 	addWindowFlags(conversionsReportCmd)
 	addWindowFlags(changesCmd)

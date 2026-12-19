@@ -36,8 +36,11 @@ request that is not on a read allow-list, so there is no mutate path.
 
 Output is JSON. Use --jq for a gjson path filter. Under Claude Code
 (CLAUDECODE=1) row lists are capped at 100 unless --limit is given; --limit 0
-returns every row. The cap is applied before --jq. Monetary values are
-returned as the API sends them (micros, no conversion).
+returns every row. The cap is applied before --jq. Row keys are dotted
+("campaign.name"), so escape the dots in --jq paths: rows.#.campaign\.name.
+Monetary values are returned as the API sends them (micros, no conversion);
+64-bit integers (clicks, impressions, micros) are strings, doubles
+(conversions) are numbers.
 
 Credentials: the standard Google Ads client-library YAML file, located by
 --credentials, then GOOGLE_ADS_CONFIGURATION_FILE_PATH, then credentials_file
@@ -73,7 +76,7 @@ func init() {
 	pf.StringVar(&flagCredentials, "credentials", "", "google-ads.yaml path (env "+ads.EnvCredentialsFile+")")
 	pf.StringVar(&flagConfig, "config", "", "config file path (env ADSX_CONFIG; default ~/.config/adsx/config.toml)")
 	pf.StringVar(&flagAPIVersion, "api-version", "", "Google Ads API version, e.g. v26 (env ADSX_API_VERSION; default from config, then "+config.DefaultAPIVersion+")")
-	pf.StringVar(&flagJQ, "jq", "", "gjson path filter applied to the JSON output, e.g. 'rows.#.campaign.name'")
+	pf.StringVar(&flagJQ, "jq", "", "gjson path filter applied to the JSON output, e.g. 'rows.#.campaign\\.name'")
 	pf.IntVar(&flagLimit, "limit", 0, "max rows in list outputs (unset: unbounded, 100 under CLAUDECODE; 0: all rows)")
 	pf.BoolVar(&flagVerbose, "verbose", false, "log API calls to stderr (secrets redacted)")
 }
@@ -126,6 +129,10 @@ func loadCreds() (ads.Credentials, string, error) {
 	return c, source, err
 }
 
+// testBaseURL and testTokenURL are set only by tests, to point the client at a
+// fake server. There is deliberately no flag or env var for them.
+var testBaseURL, testTokenURL string
+
 // newClient builds the API client and returns the resolved default customer.
 func newClient() (*ads.Client, ads.Credentials, error) {
 	creds, _, err := loadCreds()
@@ -136,7 +143,7 @@ func newClient() (*ads.Client, ads.Credentials, error) {
 	if err != nil {
 		return nil, creds, err
 	}
-	o := ads.Options{Creds: creds, Version: v, UserAgent: "adsx/" + version}
+	o := ads.Options{Creds: creds, Version: v, UserAgent: "adsx/" + version, BaseURL: testBaseURL, TokenURL: testTokenURL}
 	if flagVerbose {
 		o.Verbose = os.Stderr
 	}
@@ -160,4 +167,13 @@ func emitRows(cmd *cobra.Command, rows []map[string]any) error {
 	}
 	capped, tr := output.Cap(rows, flagLimit)
 	return emit(cmd, rowsResult{Rows: capped, Count: len(capped), Truncated: tr})
+}
+
+// emitStreamRows prints rows already trimmed to output.KeepLimit by the
+// stream decoder; total is the full row count of the stream.
+func emitStreamRows(cmd *cobra.Command, rows []map[string]any, total int) error {
+	if rows == nil {
+		rows = []map[string]any{}
+	}
+	return emit(cmd, rowsResult{Rows: rows, Count: len(rows), Truncated: output.MarkTruncated(len(rows), total)})
 }

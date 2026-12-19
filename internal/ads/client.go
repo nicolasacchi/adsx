@@ -217,14 +217,21 @@ func (c *Client) ListAccessibleCustomers(ctx context.Context) ([]string, error) 
 // SearchStream runs a GAQL query through googleAds:searchStream and returns the
 // flattened rows.
 func (c *Client) SearchStream(ctx context.Context, customerID, gaql string) ([]map[string]any, error) {
+	rows, _, err := c.SearchStreamN(ctx, customerID, gaql, 0)
+	return rows, err
+}
+
+// SearchStreamN is SearchStream that keeps only the first keep rows (keep <= 0
+// keeps all) and also returns the total row count of the stream.
+func (c *Client) SearchStreamN(ctx context.Context, customerID, gaql string, keep int) ([]map[string]any, int, error) {
 	if err := checkCustomer(customerID); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	b, err := c.do(ctx, http.MethodPost, c.path("/customers/%s/googleAds:searchStream", customerID), map[string]string{"query": gaql})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return DecodeStream(bytes.NewReader(b))
+	return DecodeStream(bytes.NewReader(b), keep)
 }
 
 // Search runs a GAQL query through googleAds:search, following nextPageToken

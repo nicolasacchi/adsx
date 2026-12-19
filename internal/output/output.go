@@ -108,3 +108,22 @@ func MarshalNoEscape(v any) ([]byte, error) {
 	}
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
+
+// KeepLimit is the number of rows worth keeping for userLimit: the effective
+// cap, or 0 when nothing is capped.
+func KeepLimit(userLimit int) int {
+	if userLimit < 0 {
+		return 0
+	}
+	return clout.ResolveLimit(userLimit)
+}
+
+// MarkTruncated builds the truncation marker for a list of which only shown of
+// total rows were kept, or nil when nothing was dropped.
+func MarkTruncated(shown, total int) *Truncation {
+	if total <= shown {
+		return nil
+	}
+	capped.Store(true)
+	return &Truncation{Truncated: true, Shown: shown, Total: total}
+}

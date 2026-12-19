@@ -49,13 +49,23 @@ Output: `{"rows":[...],"count":N}`; nested objects are flattened to dotted keys
 (`campaign.name`, `metrics.costMicros`). Values are exactly as the API returns
 them: 64-bit integers are strings and money stays in micros. Under
 `CLAUDECODE=1` row lists are capped at 100 (a `truncated` marker says so); pass
-`--limit N`, or `--limit 0` for all rows.
+`--limit N`, or `--limit 0` for all rows. Only the first N rows are kept in
+memory and the marker carries the total, but the `searchStream` HTTP response is
+read whole (a 1M-row result took about 0.8 GB and 14 s): add a GAQL `LIMIT` or
+use `query --paged` (stops early) for very large reads.
+
+`--jq` paths address the dotted keys, so escape the dots:
+`--jq 'rows.#.campaign\.name'`. Types are as the API sends them: int64 fields
+(clicks, impressions, micros) are strings, double fields (conversions) are
+numbers.
 
 ## Named reports
 
 Each report takes `--customer`, `--limit` and `--jq` like every command, and
 `--show-query` prints the GAQL it runs without calling the API. `--from`/`--to`
-(YYYY-MM-DD) default to the last 7 full days. Money stays in micros.
+(YYYY-MM-DD) default to the last 7 full days (`changes` differs, see below).
+The defaults use the machine's clock, not the account time zone: pass `--from`
+and `--to` when they differ. Money stays in micros.
 
 ### campaigns
 
@@ -65,7 +75,8 @@ adsx campaigns --totals --limit 0
 ```
 
 One row per campaign per day: impressions, clicks, costMicros, conversions,
-conversionsValue, channel type, status. `--totals` aggregates over the window.
+conversionsValue, channel type, status. `--totals` aggregates over the window
+and lists every campaign, REMOVED ones included; `--active` leaves them out.
 Days with no impressions have no daily row.
 
 ### disapproved ads / disapproved products
@@ -80,6 +91,10 @@ topic entries. Products: the `shopping_product` resource (status and issues).
 `issues` is not filterable in GAQL, so the default keeps `status != ELIGIBLE`;
 `--include-eligible` reads every product and also keeps eligible ones that carry
 issues.
+
+`disapproved ads` lists every non-approved ad by default, which includes
+`APPROVED_LIMITED` and `AREA_OF_INTEREST_ONLY`; `--status DISAPPROVED` (or one of
+the other statuses) narrows it.
 
 ### conversions
 
@@ -100,7 +115,10 @@ adsx changes --from 2026-12-10 --limit 500
 
 Change history from `change_event`, newest first. Limits enforced by the API and
 checked up front: the start date may be at most 29 days back, and the query
-needs a LIMIT of at most 10000 (`--limit`, default and maximum 10000).
+needs a LIMIT of at most 10000 (`--limit`, default and maximum 10000). With no
+`--from`/`--to` the window is the last 7 days including today. A result of
+exactly 10000 rows prints a stderr note that the list may be partial. The API
+can take a minute or more here even for a small `--limit`.
 
 ### audiences
 

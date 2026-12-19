@@ -12,50 +12,90 @@ import (
 func errorsAs(err error, target any) bool { return errors.As(err, target) }
 
 // DecodeStream decodes a searchStream response: a JSON array of batches, each
-// {"results":[...],"fieldMask":...}. Batches are decoded one at a time and each
-// row is flattened. A top-level object (one batch, or an error envelope) is
-// accepted too. Numbers are kept verbatim (int64 values arrive as strings and
-// stay strings; micros are never converted).
-func DecodeStream(r io.Reader) ([]map[string]any, error) {
+// {"results":[...],"fieldMask":...}. Batches are decoded one at a time. Only
+// the first keep rows are flattened and returned (keep <= 0 keeps all); the
+// rest are counted and dropped, so a capped read of a huge result set does not
+// hold it in memory. total is the number of rows in the whole stream. A
+// top-level object is rejected. Numbers are kept verbatim (int64 values arrive
+// as strings and stay strings; micros are never converted).
+func DecodeStream(r io.Reader, keep int) (rows []map[string]any, total int, err error) {
 	d := json.NewDecoder(r)
 	d.UseNumber()
 	tok, err := d.Token()
 	if err != nil {
-		return nil, fmt.Errorf("decode stream: %w", err)
+		return nil, 0, fmt.Errorf("decode stream: %w", err)
 	}
-	var rows []map[string]any
-	switch tok {
-	case json.Delim('['):
-		for d.More() {
-			var batch streamBatch
-			if err := d.Decode(&batch); err != nil {
-				return nil, fmt.Errorf("decode stream batch: %w", err)
-			}
-			if batch.Error != nil {
-				return nil, MapHTTPError(batch.Error.Code, mustJSON(map[string]any{"error": batch.Error}))
-			}
-			for _, res := range batch.Results {
-				rows = append(rows, Flatten(res))
-			}
-		}
-		if _, err := d.Token(); err != nil {
-			return nil, fmt.Errorf("decode stream: %w", err)
-		}
-	case json.Delim('{'):
-		return nil, fmt.Errorf("decode stream: expected an array of batches")
-	default:
-		return nil, fmt.Errorf("decode stream: unexpected token %v", tok)
+	if tok != json.Delim('[') {
+		return nil, 0, fmt.Errorf("decode stream: expected an array of batches")
 	}
-	return rows, nil
+	for d.More() {
+		if err := decodeBatch(d, keep, &rows, &total); err != nil {
+			return nil, 0, err
+		}
+	}
+	if _, err := d.Token(); err != nil {
+		return nil, 0, fmt.Errorf("decode stream: %w", err)
+	}
+	return rows, total, nil
 }
 
-type streamBatch struct {
-	Results []map[string]any `json:"results"`
-	Error   *struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-		Status  string `json:"status"`
-	} `json:"error"`
+// decodeBatch walks one batch object token by token so that rows past keep are
+// skipped without being built into maps.
+func decodeBatch(d *json.Decoder, keep int, rows *[]map[string]any, total *int) error {
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return fmt.Errorf("decode stream batch: expected an object")
+	}
+	for d.More() {
+		kt, err := d.Token()
+		if err != nil {
+			return fmt.Errorf("decode stream batch: %w", err)
+		}
+		switch kt {
+		case "results":
+			if tok, err := d.Token(); err != nil || tok != json.Delim('[') {
+				return fmt.Errorf("decode stream batch: results is not an array")
+			}
+			for d.More() {
+				if keep <= 0 || len(*rows) < keep {
+					var res map[string]any
+					if err := d.Decode(&res); err != nil {
+						return fmt.Errorf("decode stream batch: %w", err)
+					}
+					*rows = append(*rows, Flatten(res))
+				} else {
+					var skip struct{}
+					if err := d.Decode(&skip); err != nil {
+						return fmt.Errorf("decode stream batch: %w", err)
+					}
+				}
+				*total++
+			}
+			if _, err := d.Token(); err != nil {
+				return fmt.Errorf("decode stream batch: %w", err)
+			}
+		case "error":
+			var e streamErr
+			if err := d.Decode(&e); err != nil {
+				return fmt.Errorf("decode stream batch: %w", err)
+			}
+			return MapHTTPError(e.Code, mustJSON(map[string]any{"error": e}))
+		default:
+			var skip json.RawMessage
+			if err := d.Decode(&skip); err != nil {
+				return fmt.Errorf("decode stream batch: %w", err)
+			}
+		}
+	}
+	if _, err := d.Token(); err != nil {
+		return fmt.Errorf("decode stream batch: %w", err)
+	}
+	return nil
+}
+
+type streamErr struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Status  string `json:"status"`
 }
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }

@@ -14,7 +14,7 @@ fleet conventions from clicore (exit codes 2 auth, 3 validation, 4 not found,
 | `internal/ads/client.go` | REST client on `clicore/httpclient`; **the read allow-list** (`IsAllowedRead`) and the transport guard |
 | `internal/ads/token.go` | OAuth2 refresh-token grant (own HTTP client, in-memory cache) |
 | `internal/ads/creds.go` | google-ads.yaml parsing/lookup; `Credentials.String()` masks secrets |
-| `internal/ads/stream.go` | searchStream decoding, row flattening |
+| `internal/ads/stream.go` | searchStream decoding (keeps only the first N rows, counts the total), row flattening |
 | `internal/ads/errors.go` | HTTP status/Google error envelope -> `APIError` |
 | `internal/config/` | `~/.config/adsx/config.toml` (credentials_file, customer_id, api_version; no secrets) |
 
@@ -27,3 +27,5 @@ fleet conventions from clicore (exit codes 2 auth, 3 validation, 4 not found,
 - `googleAds:search` REST rejects `pageSize` (PAGE_SIZE_NOT_SUPPORTED since v26): do not send it.
 - Retries: reads only, via `httpclient` (429/5xx/network on allow-listed calls).
 - Build with `make install`, never `go install`.
+- Command tests run the cobra tree against a fake server through `testBaseURL`/`testTokenURL` (package variables, no flag or env var on purpose: the bearer token must never be sendable to another host).
+- clicore's `httpclient` buffers the response body, so `searchStream` is read whole; only decoding is bounded by `--limit`.

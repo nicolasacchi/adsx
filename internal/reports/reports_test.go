@@ -26,20 +26,20 @@ func TestResolveWindow(t *testing.T) {
 
 func TestCampaignsQuery(t *testing.T) {
 	w := Window{From: "2026-12-01", To: "2026-12-07"}
-	daily := CampaignsQuery(w, false)
+	daily := CampaignsQuery(w, false, false)
 	for _, want := range []string{"segments.date,", "metrics.cost_micros", "metrics.conversions_value", "campaign.advertising_channel_type", "BETWEEN '2026-12-01' AND '2026-12-07'"} {
 		if !strings.Contains(daily, want) {
 			t.Errorf("daily query lacks %q: %s", want, daily)
 		}
 	}
-	totals := CampaignsQuery(w, true)
+	totals := CampaignsQuery(w, true, false)
 	if strings.Contains(strings.Split(totals, " FROM ")[0], "segments.date") {
 		t.Errorf("totals must not select segments.date: %s", totals)
 	}
 }
 
 func TestDisapprovedQueries(t *testing.T) {
-	if q := DisapprovedAdsQuery(); !strings.Contains(q, "approval_status != 'APPROVED'") || !strings.Contains(q, "policy_topic_entries") {
+	if q, _ := DisapprovedAdsQuery(""); !strings.Contains(q, "approval_status != 'APPROVED'") || !strings.Contains(q, "policy_topic_entries") {
 		t.Errorf("ads query: %s", q)
 	}
 	if q := DisapprovedProductsQuery(false); !strings.Contains(q, "status != 'ELIGIBLE'") {
@@ -112,5 +112,22 @@ func TestClean(t *testing.T) {
 	rows := Clean([]map[string]any{{"campaign.id": "1", "campaign.resourceName": "customers/1/campaigns/1"}})
 	if _, ok := rows[0]["campaign.resourceName"]; ok || rows[0]["campaign.id"] != "1" {
 		t.Errorf("clean: %v", rows)
+	}
+}
+
+func TestCampaignsActiveAndAdStatus(t *testing.T) {
+	w := Window{From: "2026-12-01", To: "2026-12-07"}
+	if q := CampaignsQuery(w, true, true); !strings.Contains(q, "campaign.status != 'REMOVED'") {
+		t.Errorf("active filter: %s", q)
+	}
+	if q := CampaignsQuery(w, true, false); strings.Contains(q, "REMOVED") {
+		t.Errorf("default keeps removed: %s", q)
+	}
+	q, err := DisapprovedAdsQuery("disapproved")
+	if err != nil || !strings.Contains(q, "approval_status = 'DISAPPROVED'") {
+		t.Errorf("status filter: %q %v", q, err)
+	}
+	if _, err := DisapprovedAdsQuery("x' OR 1"); err == nil {
+		t.Error("bad status must fail")
 	}
 }

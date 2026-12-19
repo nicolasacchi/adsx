@@ -1,8 +1,20 @@
 package commands
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nicolasacchi/adsx/internal/ads"
+	"github.com/nicolasacchi/clicore/cierrors"
+	"github.com/spf13/pflag"
 )
 
 func TestAPIVersionAndCustomerResolution(t *testing.T) {
@@ -65,5 +77,89 @@ func TestReportCommandsRegisteredAndShowQuery(t *testing.T) {
 	}
 	if !strings.HasPrefix(buf.String(), "SELECT user_list.id") {
 		t.Errorf("show-query output: %q", buf.String())
+	}
+}
+
+// runCLI runs the cobra tree against a fake API and returns stdout, stderr and
+// the error. rowsInStream is the number of rows the fake searchStream returns.
+func runCLI(t *testing.T, rowsInStream int, args ...string) (string, string, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			_, _ = fmt.Fprint(w, `{"access_token":"t","expires_in":3600}`)
+			return
+		}
+		var sb strings.Builder
+		sb.WriteString(`[{"results":[`)
+		for i := 0; i < rowsInStream; i++ {
+			if i > 0 {
+				sb.WriteString(",")
+			}
+			fmt.Fprintf(&sb, `{"campaign":{"id":"%d","name":"c%d"}}`, i, i)
+		}
+		sb.WriteString(`]}]`)
+		_, _ = fmt.Fprint(w, sb.String())
+	}))
+	t.Cleanup(srv.Close)
+	testBaseURL, testTokenURL = srv.URL, srv.URL+"/token"
+	t.Cleanup(func() { testBaseURL, testTokenURL = "", "" })
+
+	dir := t.TempDir()
+	creds := filepath.Join(dir, "google-ads.yaml")
+	if err := os.WriteFile(creds, []byte("developer_token: d\nclient_id: i\nclient_secret: s\nrefresh_token: r\nclient_customer_id: 1234567890\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(ads.EnvCredentialsFile, creds)
+	t.Setenv("ADSX_CONFIG", filepath.Join(dir, "config.toml"))
+	t.Setenv("CLAUDECODE", "1")
+	var out, errb bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&errb)
+	rootCmd.SetArgs(args)
+	err := rootCmd.Execute()
+	for _, f := range []*pflag.Flag{rootCmd.PersistentFlags().Lookup("limit"), rootCmd.PersistentFlags().Lookup("jq")} {
+		_ = f.Value.Set(f.DefValue)
+		f.Changed = false
+	}
+	return out.String(), errb.String(), err
+}
+
+func TestQueryCapMarkerAndLimitZero(t *testing.T) {
+	out, _, err := runCLI(t, 150, "query", "SELECT campaign.id FROM campaign")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Rows      []map[string]any `json:"rows"`
+		Count     int              `json:"count"`
+		Truncated struct {
+			Shown, Total int
+		} `json:"truncated"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Count != 100 || len(res.Rows) != 100 || res.Truncated.Shown != 100 || res.Truncated.Total != 150 {
+		t.Errorf("agent cap: count=%d trunc=%+v", res.Count, res.Truncated)
+	}
+	out, _, err = runCLI(t, 150, "query", "SELECT campaign.id FROM campaign", "--limit", "0")
+	if err != nil || strings.Contains(out, `"truncated"`) || !strings.Contains(out, `"count": 150`) {
+		t.Errorf("--limit 0: err=%v out=%.200s", err, out)
+	}
+	out, _, err = runCLI(t, 5, "query", "SELECT campaign.id FROM campaign", "--limit", "2")
+	if err != nil || !strings.Contains(out, `"total": 5`) || !strings.Contains(out, `"shown": 2`) {
+		t.Errorf("--limit 2: err=%v out=%.300s", err, out)
+	}
+}
+
+func TestQueryJQAndBadDates(t *testing.T) {
+	out, _, err := runCLI(t, 3, "query", "SELECT campaign.name FROM campaign", "--jq", `rows.#.campaign\.name`)
+	if err != nil || !strings.Contains(out, `"c0"`) || !strings.Contains(out, `"c2"`) {
+		t.Errorf("jq: err=%v out=%q", err, out)
+	}
+	_, _, err = runCLI(t, 0, "campaigns", "--from", "2026-12-09", "--to", "2026-12-01")
+	var ae *cierrors.APIError
+	if !errors.As(err, &ae) || ae.Kind != "validation" {
+		t.Errorf("--from after --to must be a validation error: %v", err)
 	}
 }

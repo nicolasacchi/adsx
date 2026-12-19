@@ -56,7 +56,7 @@ func ResolveWindow(from, to string, now time.Time) (Window, error) {
 
 // CampaignsQuery: per campaign per day, or one row per campaign when totals.
 // Without segments.date in SELECT the API aggregates over the date filter.
-func CampaignsQuery(w Window, totals bool) string {
+func CampaignsQuery(w Window, totals, activeOnly bool) string {
 	sel := []string{"campaign.id", "campaign.name", "campaign.status", "campaign.advertising_channel_type"}
 	if !totals {
 		sel = append(sel, "segments.date")
@@ -66,16 +66,36 @@ func CampaignsQuery(w Window, totals bool) string {
 	if !totals {
 		order = "segments.date, campaign.id"
 	}
-	return fmt.Sprintf("SELECT %s FROM campaign WHERE segments.date BETWEEN '%s' AND '%s' ORDER BY %s",
-		strings.Join(sel, ", "), w.From, w.To, order)
+	where := fmt.Sprintf("segments.date BETWEEN '%s' AND '%s'", w.From, w.To)
+	if activeOnly {
+		where += " AND campaign.status != 'REMOVED'"
+	}
+	return fmt.Sprintf("SELECT %s FROM campaign WHERE %s ORDER BY %s", strings.Join(sel, ", "), where, order)
 }
 
-// DisapprovedAdsQuery lists ads whose policy summary is not APPROVED.
-func DisapprovedAdsQuery() string {
+// AdApprovalStatuses are the values --status accepts for disapproved ads.
+var AdApprovalStatuses = []string{"DISAPPROVED", "APPROVED_LIMITED", "AREA_OF_INTEREST_ONLY", "UNKNOWN"}
+
+// DisapprovedAdsQuery lists ads whose policy summary is not APPROVED. status
+// narrows it to one approval status; "" or "all" keeps every non-approved one.
+func DisapprovedAdsQuery(status string) (string, error) {
+	cond := "ad_group_ad.policy_summary.approval_status != 'APPROVED'"
+	if status != "" && !strings.EqualFold(status, "all") {
+		ok := false
+		for _, v := range AdApprovalStatuses {
+			if strings.EqualFold(status, v) {
+				status, ok = v, true
+			}
+		}
+		if !ok {
+			return "", ads.ValidationErr(fmt.Sprintf("invalid --status %q", status), "one of all, "+strings.Join(AdApprovalStatuses, ", "))
+		}
+		cond = "ad_group_ad.policy_summary.approval_status = '" + status + "'"
+	}
 	return "SELECT campaign.id, campaign.name, ad_group.id, ad_group.name, ad_group_ad.ad.id, ad_group_ad.ad.type, " +
 		"ad_group_ad.status, ad_group_ad.policy_summary.approval_status, ad_group_ad.policy_summary.review_status, " +
 		"ad_group_ad.policy_summary.policy_topic_entries " +
-		"FROM ad_group_ad WHERE ad_group_ad.policy_summary.approval_status != 'APPROVED' AND ad_group_ad.status != 'REMOVED'"
+		"FROM ad_group_ad WHERE " + cond + " AND ad_group_ad.status != 'REMOVED'", nil
 }
 
 // DisapprovedProductsQuery lists Shopping products. shopping_product.issues is

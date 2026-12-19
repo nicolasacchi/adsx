@@ -101,8 +101,8 @@ func TestTokenGrantFailureIsAuth(t *testing.T) {
 func TestDecodeStream(t *testing.T) {
 	in := `[{"results":[{"campaign":{"id":"1","name":"A"},"metrics":{"costMicros":"123456","ctr":0.5}}],"fieldMask":"x","requestId":"r"},
 	{"results":[{"campaign":{"id":"2","name":"B"},"metrics":{"costMicros":"7"},"adGroup":{"labels":["a","b"]}}]}]`
-	rows, err := DecodeStream(strings.NewReader(in))
-	if err != nil || len(rows) != 2 {
+	rows, total, err := DecodeStream(strings.NewReader(in), 0)
+	if err != nil || len(rows) != 2 || total != 2 {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
 	if rows[0]["campaign.id"] != "1" || rows[0]["metrics.costMicros"] != "123456" {
@@ -114,11 +114,38 @@ func TestDecodeStream(t *testing.T) {
 	if _, ok := rows[1]["adGroup.labels"].([]any); !ok {
 		t.Errorf("arrays kept: %v", rows[1])
 	}
-	if rows, err := DecodeStream(strings.NewReader(`[]`)); err != nil || len(rows) != 0 {
+	if rows, _, err := DecodeStream(strings.NewReader(`[]`), 0); err != nil || len(rows) != 0 {
 		t.Errorf("empty stream: %v %v", rows, err)
 	}
-	if _, err := DecodeStream(strings.NewReader(`[{"results":[`)); err == nil {
+	if _, _, err := DecodeStream(strings.NewReader(`[{"results":[`), 0); err == nil {
 		t.Error("truncated stream must fail")
+	}
+}
+
+func TestDecodeStreamKeepsFirstRowsAndCountsAll(t *testing.T) {
+	in := `[{"results":[{"a":{"n":"1"}},{"a":{"n":"2"}}],"fieldMask":"a.n"},{"results":[{"a":{"n":"3"}},{"a":{"n":"4"}}],"requestId":"r"}]`
+	rows, total, err := DecodeStream(strings.NewReader(in), 3)
+	if err != nil || len(rows) != 3 || total != 4 || rows[2]["a.n"] != "3" {
+		t.Fatalf("rows=%v total=%d err=%v", rows, total, err)
+	}
+	rows, total, err = DecodeStream(strings.NewReader(in), 1)
+	if err != nil || len(rows) != 1 || total != 4 {
+		t.Fatalf("keep 1: rows=%v total=%d err=%v", rows, total, err)
+	}
+	// An error batch after kept rows still fails the read.
+	bad := `[{"results":[{"a":{"n":"1"}}]},{"error":{"code":400,"message":"bad","status":"INVALID_ARGUMENT"}}]`
+	if _, _, err := DecodeStream(strings.NewReader(bad), 1); err == nil {
+		t.Error("error batch must fail")
+	}
+}
+
+func TestUnsupportedVersionHint(t *testing.T) {
+	e := MapHTTPError(400, []byte(`{"error":{"code":400,"message":"v","status":"INVALID_ARGUMENT","details":[{"errors":[{"errorCode":{"requestError":"UNSUPPORTED_VERSION"},"message":"x"}]}]}}`))
+	if !strings.Contains(e.Detail, "UNSUPPORTED_VERSION") {
+		t.Fatalf("detail: %q", e.Detail)
+	}
+	if strings.Contains(e.Hint, "GAQL") || !strings.Contains(e.Hint, "api_version") {
+		t.Errorf("hint: %q", e.Hint)
 	}
 }
 

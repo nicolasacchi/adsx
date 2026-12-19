@@ -70,6 +70,9 @@ func MapHTTPError(status int, body []byte) *cierrors.APIError {
 		e.Hint = "check the developer token level, the login_customer_id and that the user can access this customer (adsx doctor)"
 	case 400:
 		e.Hint = "check the GAQL with 'adsx fields <resource>'"
+		if strings.Contains(detail, "UNSUPPORTED_VERSION") {
+			e.Hint = "this API version is no longer supported: set api_version to a current one (adsx doctor)"
+		}
 	case 404:
 		e.Hint = "unknown API version or customer: check api_version (adsx doctor)"
 	case 429:

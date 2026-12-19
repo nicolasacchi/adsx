@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/nicolasacchi/adsx/internal/ads"
+	"github.com/nicolasacchi/adsx/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -18,7 +19,11 @@ exactly as the API returns them: 64-bit integers are strings and money stays in
 micros.
 
 By default the query goes through googleAds:searchStream. --paged uses
-googleAds:search with nextPageToken paging instead.`,
+googleAds:search with nextPageToken paging instead.
+
+Only the first --limit rows are kept in memory (the cap marker still reports
+the total), but the HTTP response of searchStream is read whole: for a very
+large result set add a LIMIT to the GAQL, or use --paged, which stops early.`,
 	Example: `  adsx query "SELECT campaign.id, campaign.name, metrics.clicks FROM campaign WHERE segments.date DURING LAST_7_DAYS"
   adsx query "SELECT campaign.name FROM campaign" --jq 'rows.#.campaign\.name'`,
 	Args: cobra.ExactArgs(1),
@@ -35,16 +40,18 @@ googleAds:search with nextPageToken paging instead.`,
 		if err != nil {
 			return err
 		}
-		var rows []map[string]any
 		if flagPaged {
-			rows, err = cl.Search(cmd.Context(), cust, gaql, flagLimit)
-		} else {
-			rows, err = cl.SearchStream(cmd.Context(), cust, gaql)
+			rows, err := cl.Search(cmd.Context(), cust, gaql, flagLimit)
+			if err != nil {
+				return err
+			}
+			return emitRows(cmd, rows)
 		}
+		rows, total, err := cl.SearchStreamN(cmd.Context(), cust, gaql, output.KeepLimit(flagLimit))
 		if err != nil {
 			return err
 		}
-		return emitRows(cmd, rows)
+		return emitStreamRows(cmd, rows, total)
 	},
 }
 
