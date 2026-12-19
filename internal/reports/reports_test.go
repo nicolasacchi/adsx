@@ -69,9 +69,27 @@ func TestConversionQueries(t *testing.T) {
 			t.Errorf("actions query lacks %q", want)
 		}
 	}
-	r := ConversionsByActionQuery(Window{From: "2026-12-01", To: "2026-12-02"})
-	if !strings.Contains(r, "segments.conversion_action_name") || !strings.Contains(r, "FROM customer") {
-		t.Errorf("report query: %s", r)
+}
+
+func TestConversionsByActionQuery(t *testing.T) {
+	w := Window{From: "2026-12-01", To: "2026-12-02"}
+	where := "FROM customer WHERE segments.date BETWEEN '2026-12-01' AND '2026-12-02'"
+	for _, tc := range []struct {
+		name   string
+		by     bool
+		suffix string
+	}{
+		{"interaction date (default)", false, ""},
+		{"conversion date", true, "_by_conversion_date"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := "SELECT segments.conversion_action_name, segments.conversion_action_category, " +
+				"metrics.conversions" + tc.suffix + ", metrics.conversions_value" + tc.suffix + ", " +
+				"metrics.all_conversions" + tc.suffix + ", metrics.all_conversions_value" + tc.suffix + " " + where
+			if got := ConversionsByActionQuery(w, tc.by); got != want {
+				t.Errorf("got  %s\nwant %s", got, want)
+			}
+		})
 	}
 }
 

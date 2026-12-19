@@ -120,10 +120,17 @@ func ConversionActionsQuery() string {
 }
 
 // ConversionsByActionQuery returns conversions per action name over the window.
-func ConversionsByActionQuery(w Window) string {
+// By default the four metrics are attributed to the date of the ad interaction;
+// byConversionDate selects the *_by_conversion_date variants, which attribute
+// each conversion to the day it happened.
+func ConversionsByActionQuery(w Window, byConversionDate bool) string {
+	suffix := ""
+	if byConversionDate {
+		suffix = "_by_conversion_date"
+	}
 	return fmt.Sprintf("SELECT segments.conversion_action_name, segments.conversion_action_category, "+
-		"metrics.conversions, metrics.conversions_value, metrics.all_conversions, metrics.all_conversions_value "+
-		"FROM customer WHERE segments.date BETWEEN '%s' AND '%s'", w.From, w.To)
+		"metrics.conversions%[3]s, metrics.conversions_value%[3]s, metrics.all_conversions%[3]s, metrics.all_conversions_value%[3]s "+
+		"FROM customer WHERE segments.date BETWEEN '%[1]s' AND '%[2]s'", w.From, w.To, suffix)
 }
 
 // ChangeWindow validates a change-history window against the API limits and

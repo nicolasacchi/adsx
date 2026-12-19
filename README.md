@@ -101,11 +101,19 @@ the other statuses) narrows it.
 ```
 adsx conversions
 adsx conversions report --from 2026-12-01 --to 2026-12-07
+adsx conversions report --from 2026-12-01 --to 2026-12-07 --by-conversion-date
 ```
 
 Conversion actions (name, category, type, status, primary for goal, counting
 type, attribution model), and conversions and value per action name over the
 window (`report`).
+
+By default `report` counts each conversion on the day of the ad interaction (the
+click), so a conversion that happens days later falls on the click day. With
+`--by-conversion-date` each conversion is counted on the day it happened (the
+`*_by_conversion_date` metrics, for which the API defines the date as the
+conversion date). The two bases give different totals for the same window:
+compare like with like. `--show-query` prints the GAQL of either mode.
 
 ### changes
 

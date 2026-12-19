@@ -164,3 +164,33 @@ func TestQueryJQAndBadDates(t *testing.T) {
 		t.Errorf("--from after --to must be a validation error: %v", err)
 	}
 }
+
+func TestConversionsReportByConversionDateFlag(t *testing.T) {
+	t.Setenv("ADSX_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+		not  string
+	}{
+		{"default", nil, "metrics.conversions, metrics.conversions_value, metrics.all_conversions, metrics.all_conversions_value FROM", "by_conversion_date"},
+		{"by conversion date", []string{"--by-conversion-date"}, "metrics.conversions_by_conversion_date, metrics.conversions_value_by_conversion_date, metrics.all_conversions_by_conversion_date, metrics.all_conversions_value_by_conversion_date FROM", "metrics.conversions,"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			rootCmd.SetOut(&buf)
+			rootCmd.SetArgs(append([]string{"conversions", "report", "--from", "2026-12-01", "--to", "2026-12-02", "--show-query"}, tc.args...))
+			defer func() {
+				rootCmd.SetOut(nil)
+				rootCmd.SetArgs(nil)
+				flagShowQuery, flagByConvDate, flagFrom, flagTo = false, false, "", ""
+			}()
+			if err := rootCmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(buf.String(), tc.want) || strings.Contains(buf.String(), tc.not) {
+				t.Errorf("query: %s", buf.String())
+			}
+		})
+	}
+}

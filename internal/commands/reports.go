@@ -13,6 +13,7 @@ var (
 	flagFrom, flagTo    string
 	flagShowQuery       bool
 	flagTotals          bool
+	flagByConvDate      bool
 	flagActive          bool
 	flagAdStatus        string
 	flagIncludeEligible bool
@@ -142,13 +143,23 @@ returns conversions and value per action name over --from/--to.`,
 var conversionsReportCmd = &cobra.Command{
 	Use:   "report",
 	Short: "Conversions and conversion value by action over --from/--to",
-	Args:  cobra.NoArgs,
+	Long: `Conversions, conversion value, all conversions and all conversions value per
+conversion action over --from/--to.
+
+By default each conversion is counted on the day of the ad interaction (the
+click), so a conversion that happens days later falls on the click day. With
+--by-conversion-date each conversion is counted on the day it happened, and the
+metrics are the *_by_conversion_date variants. The two bases give different
+totals for the same window: compare like with like.`,
+	Example: `  adsx conversions report --from 2026-12-01 --to 2026-12-07
+  adsx conversions report --from 2026-12-01 --to 2026-12-07 --by-conversion-date`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		w, err := reports.ResolveWindow(flagFrom, flagTo, now())
 		if err != nil {
 			return err
 		}
-		return runReport(cmd, reports.ConversionsByActionQuery(w), nil)
+		return runReport(cmd, reports.ConversionsByActionQuery(w, flagByConvDate), nil)
 	},
 }
 
@@ -197,6 +208,7 @@ func init() {
 	disapprovedAdsCmd.Flags().StringVar(&flagAdStatus, "status", "all", "approval status to keep: all, DISAPPROVED, APPROVED_LIMITED, AREA_OF_INTEREST_ONLY, UNKNOWN")
 	disapprovedProductsCmd.Flags().BoolVar(&flagIncludeEligible, "include-eligible", false, "also keep eligible products that carry issues (reads every product)")
 	addWindowFlags(conversionsReportCmd)
+	conversionsReportCmd.Flags().BoolVar(&flagByConvDate, "by-conversion-date", false, "count each conversion on the day it happened instead of the day of the ad interaction")
 	addWindowFlags(changesCmd)
 	conversionsCmd.AddCommand(conversionsReportCmd)
 	disapprovedCmd.AddCommand(disapprovedAdsCmd, disapprovedProductsCmd)
