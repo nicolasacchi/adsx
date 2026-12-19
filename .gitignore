@@ -1,2 +1,5 @@
 bin/
 dist/
+/adsx
+google-ads.yaml
+googleads.yaml
