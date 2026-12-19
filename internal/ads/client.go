@@ -50,15 +50,30 @@ func writeLocked(method, path string) *cierrors.APIError {
 }
 
 // guardTransport is the single chokepoint: it refuses any request that is not
-// on the allow-list, whatever code built it.
-type guardTransport struct{ next http.RoundTripper }
+// on the allow-list, whatever code built it, and any request to a host other
+// than the API host, so the bearer token and the developer token cannot be
+// sent elsewhere.
+type guardTransport struct {
+	next http.RoundTripper
+	host string // scheme://host[:port] of the API base URL
+}
 
 func (g guardTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme+"://"+r.URL.Host != g.host {
+		return nil, &cierrors.APIError{
+			Kind:   "write_locked",
+			Detail: fmt.Sprintf("refused %s to host %s: adsx only talks to %s", r.Method, r.URL.Host, g.host),
+		}
+	}
 	if r.URL.RawQuery != "" || !IsAllowedRead(r.Method, r.URL.Path) {
 		return nil, writeLocked(r.Method, r.URL.Path)
 	}
 	return g.next.RoundTrip(r)
 }
+
+// noRedirect makes a 3xx answer the final response: the credentials headers
+// are never replayed to a redirect target.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // Options configures a Client.
 type Options struct {
@@ -117,7 +132,11 @@ func New(o Options) *Client {
 	} else if hc.Transport != nil {
 		base = hc.Transport
 	}
-	guarded := &http.Client{Timeout: hc.Timeout, Transport: guardTransport{next: base}}
+	host := c.base
+	if u, err := url.Parse(c.base); err == nil {
+		host = u.Scheme + "://" + u.Host
+	}
+	guarded := &http.Client{Timeout: hc.Timeout, Transport: guardTransport{next: base, host: host}, CheckRedirect: noRedirect}
 	c.ts = NewTokenSource(o.Creds, o.TokenURL, nil)
 	opts := []httpclient.Option{
 		httpclient.WithHTTPClient(guarded),

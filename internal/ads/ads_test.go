@@ -228,6 +228,36 @@ func TestQuotaIsRetriedForReads(t *testing.T) {
 	}
 }
 
+// A redirect from the API host is not followed, so the token headers never
+// reach another host.
+func TestRedirectIsNotFollowed(t *testing.T) {
+	var otherHits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHits.Add(1)
+		fmt.Fprint(w, `{"resourceNames":["customers/1"]}`)
+	}))
+	defer other.Close()
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	})
+	_, err := f.client(testCreds()).ListAccessibleCustomers(context.Background())
+	if err == nil {
+		t.Fatal("a redirect must surface as an error")
+	}
+	if n := otherHits.Load(); n != 0 {
+		t.Fatalf("the redirect target was contacted %d times", n)
+	}
+}
+
+// The transport refuses a request to any host but the API host.
+func TestGuardRefusesOtherHost(t *testing.T) {
+	g := guardTransport{next: http.DefaultTransport, host: "https://googleads.googleapis.com"}
+	req, _ := http.NewRequest(http.MethodGet, "https://example.invalid/v26/customers:listAccessibleCustomers", nil)
+	if _, err := g.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "example.invalid") {
+		t.Fatalf("want a refusal naming the host, got %v", err)
+	}
+}
+
 func TestReadOnlyAllowList(t *testing.T) {
 	ok := [][2]string{
 		{"GET", "/v26/customers:listAccessibleCustomers"},
