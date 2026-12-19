@@ -4,11 +4,11 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 .PHONY: build install test lint tidy clean
 
 build:
-	go build -ldflags "$(LDFLAGS)" -o bin/adsx ./cmd/adsx
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin/adsx ./cmd/adsx
 
 # Always install through make: plain `go install` stamps version "dev".
 install:
-	go install -ldflags "$(LDFLAGS)" ./cmd/adsx
+	go install -trimpath -ldflags "$(LDFLAGS)" ./cmd/adsx
 
 test:
 	go test -race -cover ./...

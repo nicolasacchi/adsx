@@ -3,6 +3,7 @@ version: 2
 builds:
   - main: ./cmd/adsx
     binary: adsx
+    flags: [-trimpath]
     ldflags:
       - -s -w -X main.version={{.Version}}
     goos:
