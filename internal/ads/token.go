@@ -38,7 +38,9 @@ func NewTokenSource(c Credentials, tokenURL string, hc *http.Client) *TokenSourc
 		tokenURL = DefaultTokenURL
 	}
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		// Never follow a redirect: it would replay the form body (client secret
+		// and refresh token) to another host.
+		hc = &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect}
 	}
 	return &TokenSource{creds: c, url: tokenURL, http: hc, now: time.Now}
 }
@@ -67,6 +69,11 @@ func (t *TokenSource) Token(ctx context.Context) (string, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", &cierrors.APIError{Status: resp.StatusCode, Kind: "auth_failed",
+			Detail: fmt.Sprintf("token endpoint answered with a redirect (HTTP %d); refusing to follow it", resp.StatusCode),
+			Hint:   "check the token URL; adsx never sends credentials to a redirect target"}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", tokenError(resp.StatusCode, body)
 	}

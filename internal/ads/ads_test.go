@@ -383,3 +383,36 @@ func TestResolveCredentialsPathOrder(t *testing.T) {
 		t.Errorf("config third: %s", p)
 	}
 }
+
+// A redirect from the token endpoint is not followed: the form body (client
+// secret, refresh token) must never reach another host.
+func TestTokenRequestDoesNotFollowRedirect(t *testing.T) {
+	var otherHits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHits.Add(1)
+		fmt.Fprint(w, `{"access_token":"stolen","expires_in":3600}`)
+	}))
+	defer other.Close()
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+"/token", status)
+		}))
+		ts := NewTokenSource(testCreds(), idp.URL+"/token", nil)
+		tok, err := ts.Token(context.Background())
+		idp.Close()
+		if err == nil || tok != "" {
+			t.Fatalf("status %d: a redirect must fail, got token %q err %v", status, tok, err)
+		}
+		if !strings.Contains(err.Error(), "redirect") {
+			t.Errorf("status %d: unclear error: %v", status, err)
+		}
+		for _, s := range []string{secretRefresh, secretClient} {
+			if strings.Contains(err.Error(), s) {
+				t.Errorf("error leaks a secret")
+			}
+		}
+	}
+	if n := otherHits.Load(); n != 0 {
+		t.Fatalf("the redirect target was contacted %d times", n)
+	}
+}
