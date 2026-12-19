@@ -10,6 +10,7 @@ fleet conventions from clicore (exit codes 2 auth, 3 validation, 4 not found,
 |------|---------|
 | `cmd/adsx/main.go` | entrypoint; maps `*cierrors.APIError` to the exit code and a JSON error envelope on stderr |
 | `internal/commands/` | cobra commands (`query`, `fields`, `customers`, `doctor`, `config`); `root.go` has the global flags and resolution helpers |
+| `internal/reports/` | every named-report GAQL query in one place (`--show-query` prints it), window/limit validation, row post-processing; commands in `internal/commands/reports.go` |
 | `internal/ads/client.go` | REST client on `clicore/httpclient`; **the read allow-list** (`IsAllowedRead`) and the transport guard |
 | `internal/ads/token.go` | OAuth2 refresh-token grant (own HTTP client, in-memory cache) |
 | `internal/ads/creds.go` | google-ads.yaml parsing/lookup; `Credentials.String()` masks secrets |
