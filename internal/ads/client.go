@@ -256,12 +256,12 @@ func (c *Client) SearchStreamN(ctx context.Context, customerID, gaql string, kee
 }
 
 // Search runs a GAQL query through googleAds:search, following nextPageToken
-// until the rows run out or maxRows (> 0) is reached.
-func (c *Client) Search(ctx context.Context, customerID, gaql string, maxRows int) ([]map[string]any, error) {
+// until the rows run out or maxRows (> 0) is reached. more reports that it
+// stopped while the API had further pages, so len(rows) is not the total.
+func (c *Client) Search(ctx context.Context, customerID, gaql string, maxRows int) (rows []map[string]any, more bool, err error) {
 	if err := checkCustomer(customerID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var rows []map[string]any
 	token := ""
 	for {
 		// pageSize is not accepted by the REST API any more (the server fixes it).
@@ -271,20 +271,20 @@ func (c *Client) Search(ctx context.Context, customerID, gaql string, maxRows in
 		}
 		b, err := c.do(ctx, http.MethodPost, c.path("/customers/%s/googleAds:search", customerID), req)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		var page struct {
 			Results       []map[string]any `json:"results"`
 			NextPageToken string           `json:"nextPageToken"`
 		}
 		if err := decodeNumbers(b, &page); err != nil {
-			return nil, fmt.Errorf("decode search page: %w", err)
+			return nil, false, fmt.Errorf("decode search page: %w", err)
 		}
 		for _, r := range page.Results {
 			rows = append(rows, Flatten(r))
 		}
 		if page.NextPageToken == "" || (maxRows > 0 && len(rows) >= maxRows) {
-			return rows, nil
+			return rows, page.NextPageToken != "", nil
 		}
 		token = page.NextPageToken
 	}

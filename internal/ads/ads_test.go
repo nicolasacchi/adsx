@@ -190,9 +190,13 @@ func TestSearchPaging(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"results":[{"a":{"b":"1"}}],"nextPageToken":"t"}`)
 	})
-	rows, err := f.client(testCreds()).Search(context.Background(), "123", "q", 0)
-	if err != nil || len(rows) != 2 || f.apiHits.Load() != 2 {
-		t.Fatalf("rows=%v hits=%d err=%v", rows, f.apiHits.Load(), err)
+	rows, more, err := f.client(testCreds()).Search(context.Background(), "123", "q", 0)
+	if err != nil || len(rows) != 2 || more || f.apiHits.Load() != 2 {
+		t.Fatalf("rows=%v more=%v hits=%d err=%v", rows, more, f.apiHits.Load(), err)
+	}
+	rows, more, err = f.client(testCreds()).Search(context.Background(), "123", "q", 1)
+	if err != nil || len(rows) != 1 || !more {
+		t.Fatalf("stopped early: rows=%v more=%v err=%v", rows, more, err)
 	}
 }
 

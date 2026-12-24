@@ -23,7 +23,8 @@ googleAds:search with nextPageToken paging instead.
 
 Only the first --limit rows are kept in memory (the cap marker still reports
 the total), but the HTTP response of searchStream is read whole: for a very
-large result set add a LIMIT to the GAQL, or use --paged, which stops early.`,
+large result set add a LIMIT to the GAQL, or use --paged, which stops after the
+page that reaches --limit; the marker then gives total_at_least, not the total.`,
 	Example: `  adsx query "SELECT campaign.id, campaign.name, metrics.clicks FROM campaign WHERE segments.date DURING LAST_7_DAYS"
   adsx query "SELECT campaign.name FROM campaign" --jq 'rows.#.campaign\.name'`,
 	Args: cobra.ExactArgs(1),
@@ -41,17 +42,17 @@ large result set add a LIMIT to the GAQL, or use --paged, which stops early.`,
 			return err
 		}
 		if flagPaged {
-			rows, err := cl.Search(cmd.Context(), cust, gaql, flagLimit)
+			rows, more, err := cl.Search(cmd.Context(), cust, gaql, flagLimit)
 			if err != nil {
 				return err
 			}
-			return emitRows(cmd, rows)
+			return emitOpenRows(cmd, rows, more)
 		}
 		rows, total, err := cl.SearchStreamN(cmd.Context(), cust, gaql, output.KeepLimit(flagLimit))
 		if err != nil {
 			return err
 		}
-		return emitStreamRows(cmd, rows, total)
+		return emitStreamRows(cmd, rows, total, false)
 	},
 }
 

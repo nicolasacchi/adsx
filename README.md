@@ -72,7 +72,8 @@ them: 64-bit integers are strings and money stays in micros. Under
 `--limit N`, or `--limit 0` for all rows. Only the first N rows are kept in
 memory and the marker carries the total, but the `searchStream` HTTP response is
 read whole (a 1M-row result took about 0.8 GB and 14 s): add a GAQL `LIMIT` or
-use `query --paged` (stops early) for very large reads.
+use `query --paged` for very large reads: it stops after the page that reaches
+`--limit`, and the marker then has `total_at_least` instead of `total`.
 
 `--jq` paths address the dotted keys, so escape the dots:
 `--jq 'rows.#.campaign\.name'`. Types are as the API sends them: int64 fields
@@ -144,8 +145,10 @@ adsx changes --from 2026-12-10 --limit 500
 Change history from `change_event`, newest first. Limits enforced by the API and
 checked up front: the start date may be at most 29 days back, and the query
 needs a LIMIT of at most 10000 (`--limit`, default and maximum 10000). With no
-`--from`/`--to` the window is the last 7 days including today. A result of
-exactly 10000 rows prints a stderr note that the list may be partial. The API
+`--from`/`--to` the window is the last 7 days including today. The
+query asks for one row more than `--limit`, so a cut list carries the
+`truncated` marker with `total_at_least`. A result of exactly 10000 rows, where
+no further row can be asked for, is marked too and prints a stderr note. The API
 can take a minute or more here even for a small `--limit`.
 
 ### audiences
