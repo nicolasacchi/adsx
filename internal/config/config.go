@@ -60,7 +60,7 @@ func Load(path string) (Config, error) {
 		return c, err
 	}
 	if _, err := toml.Decode(string(b), &c); err != nil {
-		return c, fmt.Errorf("parse %s: %w", path, err)
+		return c, fmt.Errorf("parse %s: %w", path, clcfg.SafeParseError(err))
 	}
 	return c, nil
 }

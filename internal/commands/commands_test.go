@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -85,11 +86,7 @@ func TestReportCommandsRegisteredAndShowQuery(t *testing.T) {
 // the error. rowsInStream is the number of rows the fake searchStream returns.
 func runCLI(t *testing.T, rowsInStream int, args ...string) (string, string, error) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/token") {
-			_, _ = fmt.Fprint(w, `{"access_token":"t","expires_in":3600}`)
-			return
-		}
+	return runCLIWith(t, func(w http.ResponseWriter, _ *http.Request) {
 		var sb strings.Builder
 		sb.WriteString(`[{"results":[`)
 		for i := 0; i < rowsInStream; i++ {
@@ -100,6 +97,18 @@ func runCLI(t *testing.T, rowsInStream int, args ...string) (string, string, err
 		}
 		sb.WriteString(`]}]`)
 		_, _ = fmt.Fprint(w, sb.String())
+	}, args...)
+}
+
+// runCLIWith is runCLI with the given API handler; tokens are always granted.
+func runCLIWith(t *testing.T, api http.HandlerFunc, args ...string) (string, string, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			_, _ = fmt.Fprint(w, `{"access_token":"t","expires_in":3600}`)
+			return
+		}
+		api(w, r)
 	}))
 	t.Cleanup(srv.Close)
 	testBaseURL, testTokenURL = srv.URL, srv.URL+"/token"
@@ -150,6 +159,87 @@ func TestQueryCapMarkerAndLimitZero(t *testing.T) {
 	out, _, err = runCLI(t, 5, "query", "SELECT campaign.id FROM campaign", "--limit", "2")
 	if err != nil || !strings.Contains(out, `"total": 5`) || !strings.Contains(out, `"shown": 2`) {
 		t.Errorf("--limit 2: err=%v out=%.300s", err, out)
+	}
+}
+
+// serveRows is a fake API with total rows. searchStream applies the LIMIT of
+// the query; search pages by pageSize rows.
+func serveRows(t *testing.T, total, pageSize int) http.HandlerFunc {
+	t.Helper()
+	list := func(from, to int) string {
+		rows := []string{}
+		for i := from; i < to; i++ {
+			rows = append(rows, fmt.Sprintf(`{"campaign":{"id":"%d"}}`, i))
+		}
+		return strings.Join(rows, ",")
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Query, PageToken string }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if strings.HasSuffix(r.URL.Path, ":search") {
+			from, _ := strconv.Atoi(req.PageToken)
+			to, next := min(from+pageSize, total), ""
+			if to < total {
+				next = fmt.Sprintf(`,"nextPageToken":"%d"`, to)
+			}
+			_, _ = fmt.Fprintf(w, `{"results":[%s]%s}`, list(from, to), next)
+			return
+		}
+		n := total
+		if _, limit, ok := strings.Cut(req.Query, " LIMIT "); ok {
+			l, _ := strconv.Atoi(limit)
+			n = min(n, l)
+		}
+		_, _ = fmt.Fprintf(w, `[{"results":[%s]}]`, list(0, n))
+	}
+}
+
+func TestCutListsAreMarked(t *testing.T) {
+	const page = 20
+	paged := func(limit string) []string {
+		return []string{"query", "SELECT campaign.id FROM campaign", "--paged", "--limit", limit}
+	}
+	changes := func(limit string) []string { return []string{"changes", "--limit", limit} }
+	for _, tc := range []struct {
+		name  string
+		total int
+		args  []string
+		count int
+		trunc string // the truncated object, "" when absent
+	}{
+		{"paged, stops early", 50, paged("5"), 5, `{"truncated":true,"shown":5,"total_at_least":20}`},
+		{"paged, limit on a page boundary", 50, paged("20"), 20, `{"truncated":true,"shown":20,"total_at_least":20}`},
+		{"paged, last page read", 50, paged("45"), 45, `{"truncated":true,"shown":45,"total":50}`},
+		{"paged, everything", 50, paged("0"), 50, ""},
+		{"changes, cut", 50, changes("3"), 3, `{"truncated":true,"shown":3,"total_at_least":4}`},
+		{"changes, exact", 50, changes("50"), 50, ""},
+		{"changes, API maximum", 10500, changes("0"), 10000, `{"truncated":true,"shown":10000,"total_at_least":10000}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(func() { flagPaged = false })
+			out, notes, err := runCLIWith(t, serveRows(t, tc.total, page), tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var res struct {
+				Rows      []map[string]any `json:"rows"`
+				Count     int              `json:"count"`
+				Truncated json.RawMessage  `json:"truncated"`
+			}
+			if err := json.Unmarshal([]byte(out), &res); err != nil {
+				t.Fatal(err)
+			}
+			var trunc bytes.Buffer
+			if len(res.Truncated) > 0 {
+				_ = json.Compact(&trunc, res.Truncated)
+			}
+			if res.Count != tc.count || len(res.Rows) != tc.count || trunc.String() != tc.trunc {
+				t.Errorf("count %d, rows %d, truncated %s; want %d, %s", res.Count, len(res.Rows), trunc.String(), tc.count, tc.trunc)
+			}
+			if strings.Contains(notes, "maximum of 10000") != (tc.count == 10000) {
+				t.Errorf("stderr = %q", notes)
+			}
+		})
 	}
 }
 

@@ -29,7 +29,8 @@ func runReport(cmd *cobra.Command, gaql string, post func([]map[string]any) []ma
 }
 
 // runReportLimited is runReport for queries with a server-side GAQL LIMIT: a
-// result of exactly serverLimit rows (> 0) is flagged as possibly truncated.
+// result of exactly serverLimit rows (> 0) is flagged as truncated, with the
+// number of rows read as the least the total can be.
 func runReportLimited(cmd *cobra.Command, gaql string, post func([]map[string]any) []map[string]any, serverLimit int) error {
 	if flagShowQuery {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), gaql)
@@ -55,13 +56,14 @@ func runReportLimited(cmd *cobra.Command, gaql string, post func([]map[string]an
 	if post != nil {
 		rows = post(rows)
 	}
-	if serverLimit > 0 && total >= serverLimit {
+	more := serverLimit > 0 && total >= serverLimit
+	if more && serverLimit == reports.ChangeMaxLimit {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: the API returned its maximum of %d rows; the list may be partial, narrow --from/--to\n", serverLimit)
 	}
 	if post == nil {
-		return emitStreamRows(cmd, rows, total)
+		return emitStreamRows(cmd, rows, total, more)
 	}
-	return emitRows(cmd, rows)
+	return emitOpenRows(cmd, rows, more)
 }
 
 func addWindowFlags(c *cobra.Command) {
@@ -170,7 +172,9 @@ var changesCmd = &cobra.Command{
 29 days back) and requires a LIMIT of at most 10000: --limit sets it (default
 and maximum 10000; --limit 0 means 10000). --from/--to default to the last 7
 days including today. The API can take a minute or more on this resource even
-for a small --limit, and a result of exactly 10000 rows is flagged as truncated.`,
+for a small --limit. The query asks for one row more than --limit, so a cut list
+is marked as truncated; at the maximum, where no further row can be asked for, a
+result of exactly 10000 rows is.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		lim := flagLimit
@@ -181,11 +185,9 @@ for a small --limit, and a result of exactly 10000 rows is flagged as truncated.
 		if err != nil {
 			return err
 		}
-		srv := 0
-		if lim == reports.ChangeMaxLimit {
-			srv = lim
-		}
-		return runReportLimited(cmd, reports.ChangesQuery(w, lim), nil, srv)
+		// One row more than wanted tells whether the list goes on.
+		probe := min(lim+1, reports.ChangeMaxLimit)
+		return runReportLimited(cmd, reports.ChangesQuery(w, probe), nil, probe)
 	},
 }
 

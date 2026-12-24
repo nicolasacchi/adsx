@@ -10,6 +10,7 @@ import (
 	"github.com/nicolasacchi/adsx/internal/ads"
 	"github.com/nicolasacchi/adsx/internal/config"
 	"github.com/nicolasacchi/adsx/internal/output"
+	"github.com/nicolasacchi/clicore/cobrahelp"
 	"github.com/spf13/cobra"
 )
 
@@ -68,7 +69,7 @@ func SetVersion(v string) {
 }
 
 // Execute runs the CLI.
-func Execute(ctx context.Context) error { return rootCmd.ExecuteContext(ctx) }
+func Execute(ctx context.Context) error { return cobrahelp.ExecuteContext(ctx, rootCmd) }
 
 func init() {
 	pf := rootCmd.PersistentFlags()
@@ -162,18 +163,32 @@ type rowsResult struct {
 }
 
 func emitRows(cmd *cobra.Command, rows []map[string]any) error {
+	return emitOpenRows(cmd, rows, false)
+}
+
+// emitOpenRows is emitRows for a read that may have stopped before the end
+// (more): len(rows) is then only the least the total can be.
+func emitOpenRows(cmd *cobra.Command, rows []map[string]any, more bool) error {
 	if rows == nil {
 		rows = []map[string]any{}
 	}
 	capped, tr := output.Cap(rows, flagLimit)
+	if more {
+		tr = output.MarkOpen(len(capped), len(rows))
+	}
 	return emit(cmd, rowsResult{Rows: capped, Count: len(capped), Truncated: tr})
 }
 
 // emitStreamRows prints rows already trimmed to output.KeepLimit by the
-// stream decoder; total is the full row count of the stream.
-func emitStreamRows(cmd *cobra.Command, rows []map[string]any, total int) error {
+// stream decoder; total is the full row count of the stream. more says that
+// the stream itself was cut by a LIMIT, so total is not the full count.
+func emitStreamRows(cmd *cobra.Command, rows []map[string]any, total int, more bool) error {
 	if rows == nil {
 		rows = []map[string]any{}
 	}
-	return emit(cmd, rowsResult{Rows: rows, Count: len(rows), Truncated: output.MarkTruncated(len(rows), total)})
+	tr := output.MarkTruncated(len(rows), total)
+	if more {
+		tr = output.MarkOpen(len(rows), total)
+	}
+	return emit(cmd, rowsResult{Rows: rows, Count: len(rows), Truncated: tr})
 }
